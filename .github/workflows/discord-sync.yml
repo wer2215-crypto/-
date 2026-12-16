@@ -1,7 +1,7 @@
 name: Raid Schedule Discord Sync
 
 on:
-  # 자동 실행은 cron-job.org에서 1시간마다 workflow_dispatch로 호출
+  # Keep the existing cron-job.org hourly workflow_dispatch request.
   workflow_dispatch:
 
 permissions:
@@ -14,731 +14,342 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Read Firebase and make Discord message
+      - name: Configure state commits
         run: |
-          python - <<'PY'
-          import json
-          import urllib.request
-          import hashlib
-          import os
-          from datetime import datetime, timezone, timedelta
-
-          FIREBASE_BASE = (
-              "https://raid-c2ee1-default-rtdb.firebaseio.com"
-          )
-
-          # ==========================================
-          # 1. Firebase 일정 읽기
-          # ==========================================
-
-          with urllib.request.urlopen(
-              f"{FIREBASE_BASE}/raid_schedule.json",
-              timeout=20
-          ) as response:
-              data = json.loads(
-                  response.read().decode("utf-8")
-              )
-
-          if not isinstance(data, list):
-              raise SystemExit(
-                  "Firebase schedule data format is not an array."
-              )
-
-          print("Firebase schedule read: OK")
-
-          # ==========================================
-          # 2. Firebase 주간 시작 날짜 읽기
-          #
-          # 저장 형태:
-          # raid_schedule_week: "2026-10-15"
-          # ==========================================
-
-          try:
-              with urllib.request.urlopen(
-                  f"{FIREBASE_BASE}/raid_schedule_week.json",
-                  timeout=20
-              ) as response:
-                  week_data = json.loads(
-                      response.read().decode("utf-8")
-                  )
-
-              print("Firebase week read: OK")
-
-          except Exception as error:
-              print("Firebase week read failed:", error)
-              week_data = None
-
-          # ==========================================
-          # 3. 파티 확정시간 / 특이사항 읽기
-          #
-          # 저장 형태:
-          # raid_party_start:
-          #   dujiParty:
-          #     date: "2026-10-18"
-          #     time: "20:15"
-          #     note: "시요 불참"
-          # ==========================================
-
-          try:
-              with urllib.request.urlopen(
-                  f"{FIREBASE_BASE}/raid_party_start.json",
-                  timeout=20
-              ) as response:
-                  party_start_data = json.loads(
-                      response.read().decode("utf-8")
-                  )
-
-              if not isinstance(party_start_data, dict):
-                  party_start_data = {}
-
-              print("Firebase party start read: OK")
-
-          except Exception as error:
-              print("Firebase party start read failed:", error)
-              party_start_data = {}
-
-          # ==========================================
-          # 4. [10/15-10/21] 형식 만들기
-          # ==========================================
-
-          week_text = ""
-
-          if isinstance(week_data, str):
-
-              try:
-                  # Firebase 값 = 목요일 시작 날짜
-                  start = datetime.strptime(
-                      week_data,
-                      "%Y-%m-%d"
-                  )
-
-                  # 목요일 + 6일 = 수요일
-                  end = start + timedelta(days=6)
-
-                  week_text = (
-                      f"[{start.month}/{start.day}"
-                      f"-{end.month}/{end.day}]"
-                  )
-
-              except ValueError:
-                  print("Invalid week date format.")
-
-          print("Week:", week_text or "(none)")
-
-          # ==========================================
-          # 4. 일정 + 주간 날짜 변경 여부 확인
-          #
-          # 이제 일정 칸뿐 아니라
-          # 달력에서 주만 바꿔도 변경으로 인식
-          # ==========================================
-
-          combined_state = {
-              "schedule": data,
-              "week": week_data,
-              "party_start": party_start_data
-          }
-
-          digest = hashlib.sha256(
-              json.dumps(
-                  combined_state,
-                  ensure_ascii=False,
-                  sort_keys=True
-              ).encode("utf-8")
-          ).hexdigest()
-
-          state_file = ".github/last_schedule_hash.txt"
-
-          old_hash = ""
-
-          if os.path.exists(state_file):
-              with open(
-                  state_file,
-                  "r",
-                  encoding="utf-8"
-              ) as f:
-                  old_hash = f.read().strip()
-
-          if old_hash == digest:
-
-              print("Schedule and week unchanged.")
-
-              with open(
-                  os.environ["GITHUB_ENV"],
-                  "a"
-              ) as f:
-                  f.write("SEND_DISCORD=false\n")
-
-              raise SystemExit(0)
-
-          # ==========================================
-          # 5. 멤버 / 요일 / 시간 설정
-          # ==========================================
-
-          members = [
-              "뱁새",
-              "담곰",
-              "두지",
-              "깜고",
-              "이리",
-              "시요",
-              "도찌"
-          ]
-
-          days = [
-              "목요일",
-              "금요일",
-              "토요일",
-              "일요일",
-              "월요일",
-              "화요일",
-              "수요일"
-          ]
-
-          hours = [
-              "10:00",
-              "11:00",
-              "12:00",
-              "13:00",
-              "14:00",
-              "15:00",
-              "16:00",
-              "17:00",
-              "18:00",
-              "19:00",
-              "20:00",
-              "21:00",
-              "22:00",
-              "23:00",
-              "24:00",
-              "01:00",
-              "02:00"
-          ]
-
-          # ==========================================
-          # 6. 고정 파티 설정
-          # ==========================================
-
-          parties = [
-              {
-                  "id": "dujiParty",
-                  "name": "두지팟",
-                  "members": [
-                      "두지",
-                      "시요",
-                      "뱁새",
-                      "담곰",
-                      "이리",
-                      "깜고"
-                  ],
-                  "color": 0x14145A
-              },
-              {
-                  "id": "dozziParty",
-                  "name": "도찌팟",
-                  "members": [
-                      "도찌",
-                      "뱁새",
-                      "담곰",
-                      "이리",
-                      "깜고"
-                  ],
-                  "color": 0xE91E63
-              }
-          ]
-
-          # ==========================================
-          # 7. 마지막 업데이트 시간 (한국 시간)
-          # ==========================================
-
-          KST = timezone(
-              timedelta(hours=9)
-          )
-
-          now = datetime.now(KST)
-
-          updated_at = now.strftime(
-              "%Y.%m.%d %H:%M"
-          )
-
-          # ==========================================
-          # 8. 파티 확정 일정 변경 알림 준비
-          # ==========================================
-          # 파티별 date/time/note를 따로 비교합니다.
-          # 선택안됨(날짜/시간 없음)은 새 알림을 보내지 않습니다.
-          # 최초 적용 시 현재 값은 기준값으로만 저장합니다.
-
-          alert_state_file = ".github/last_party_alert_state.json"
-          old_party_alert_state = {}
-          alert_state_initialized = os.path.exists(alert_state_file)
-
-          if alert_state_initialized:
-              try:
-                  with open(alert_state_file, "r", encoding="utf-8") as f:
-                      old_party_alert_state = json.load(f)
-                  if not isinstance(old_party_alert_state, dict):
-                      old_party_alert_state = {}
-              except Exception as error:
-                  print("Party alert state read failed:", error)
-                  old_party_alert_state = {}
-
-          current_party_alert_state = {}
-          party_alerts = []
-          alert_weekdays = ["월", "화", "수", "목", "금", "토", "일"]
-
-          for party in parties:
-              saved = party_start_data.get(party["id"], {})
-              if not isinstance(saved, dict):
-                  saved = {}
-
-              current_state = {
-                  "date": saved.get("date") or "",
-                  "time": saved.get("time") or "",
-                  "note": saved.get("note").strip()
-                          if isinstance(saved.get("note"), str) else ""
-              }
-              current_party_alert_state[party["id"]] = current_state
-
-              old_state = old_party_alert_state.get(party["id"], {})
-              if not isinstance(old_state, dict):
-                  old_state = {}
-
-              changed = (
-                  old_state.get("date", "") != current_state["date"]
-                  or old_state.get("time", "") != current_state["time"]
-                  or old_state.get("note", "") != current_state["note"]
-              )
-
-              if (
-                  alert_state_initialized
-                  and changed
-                  and current_state["date"]
-                  and current_state["time"]
-              ):
-                  try:
-                      d = datetime.strptime(current_state["date"], "%Y-%m-%d")
-                      weekday = alert_weekdays[d.weekday()]
-                      alert_lines = [
-                          f'📢 **{party["name"]} 일정이 변경되었습니다!**',
-                          f'📅 {d.month}/{d.day}({weekday}) {current_state["time"]}'
-                      ]
-                      if current_state["note"]:
-                          alert_lines.append(
-                              f'📝 특이사항 : {current_state["note"]}'
-                          )
-                      party_alerts.append({
-                          "party_id": party["id"],
-                          "content": "\n".join(alert_lines)
-                      })
-                      print(f'Party alert queued: {party["name"]}')
-                  except (ValueError, TypeError):
-                      print(f'Invalid party alert date: {party["name"]}')
-
-          with open("/tmp/party_alerts.json", "w", encoding="utf-8") as f:
-              json.dump(party_alerts, f, ensure_ascii=False)
-
-          with open(
-              "/tmp/new_party_alert_state.json", "w", encoding="utf-8"
-          ) as f:
-              json.dump(
-                  current_party_alert_state, f,
-                  ensure_ascii=False, indent=2
-              )
-
-          with open(os.environ["GITHUB_ENV"], "a") as f:
-              f.write(
-                  f"SEND_PARTY_ALERT={'true' if party_alerts else 'false'}\n"
-              )
-
-          # ==========================================
-          # 9. 파티별 공통 가능 시간 계산
-          # ==========================================
-
-          embeds = []
-
-          for party in parties:
-
-              party_indices = [
-                  members.index(name)
-                  for name in party["members"]
-              ]
-
-              lines = [
-                  "──────────────"
-              ]
-
-              for day_index, day_name in enumerate(days):
-
-                  common = []
-
-                  for hour_index in range(len(hours)):
-
-                      try:
-                          row = data[
-                              day_index
-                          ][
-                              hour_index
-                          ]
-
-                      except (IndexError, TypeError):
-                          row = []
-
-                      # false = 가능
-                      available = all(
-                          isinstance(row, list)
-                          and member_index < len(row)
-                          and row[member_index] is False
-                          for member_index in party_indices
-                      )
-
-                      common.append(
-                          available
-                      )
-
-                  ranges = []
-                  start_index = None
-
-                  for h in range(
-                      len(common) + 1
-                  ):
-
-                      if (
-                          h < len(common)
-                          and common[h]
-                      ):
-
-                          if start_index is None:
-                              start_index = h
-
-                      elif start_index is not None:
-
-                          end_label = (
-                              hours[h]
-                              if h < len(hours)
-                              else "03:00"
-                          )
-
-                          ranges.append(
-                              f"{hours[start_index]}"
-                              f"–{end_label}"
-                          )
-
-                          start_index = None
-
-                  # 가능한 시간 표시
-                  if ranges:
-
-                      time_text = " · ".join(
-                          ranges
-                      )
-
-                      lines.append(
-                          f"**{day_name}**　▸ "
-                          f"**{time_text}**"
-                      )
-
-                  else:
-
-                      lines.append(
-                          f"**{day_name}**　▸ -"
-                      )
-
-                  # 일요일과 월요일 사이 구분선
-                  if day_name == "일요일":
-
-                      lines.append("")
-
-              # 파티 확정시간 / 특이사항
-              saved_start = party_start_data.get(
-                  party["id"],
-                  {}
-              )
-
-              if not isinstance(saved_start, dict):
-                  saved_start = {}
-
-              start_date = saved_start.get("date")
-              start_time = saved_start.get("time")
-              note = saved_start.get("note")
-
-              # 확정시간이 저장되어 있으면:
-              # 두지팟 10/18(일) 20:15
-              # 없으면:
-              # 두지팟 · 선택안됨
-              if start_date and start_time:
-                  try:
-                      confirmed_date = datetime.strptime(
-                          start_date,
-                          "%Y-%m-%d"
-                      )
-
-                      weekday_names = [
-                          "월", "화", "수", "목",
-                          "금", "토", "일"
-                      ]
-
-                      weekday_text = weekday_names[
-                          confirmed_date.weekday()
-                      ]
-
-                      embed_title = (
-                          f'{party["name"]}  ▸ '
-                          f'{confirmed_date.month}/'
-                          f'{confirmed_date.day}'
-                          f'({weekday_text}) '
-                          f'{start_time}'
-                      )
-
-                  except (ValueError, TypeError):
-                      embed_title = (
-                          f'{party["name"]}  ▸ 선택안됨'
-                      )
-              else:
-                  embed_title = (
-                      f'{party["name"]}  ▸ 선택안됨'
-                  )
-
-              # 특이사항이 있을 때만 표시
-              if isinstance(note, str) and note.strip():
-                  lines.append(
-                      "──────────────"
-                  )
-                  lines.append(
-                      f"✔ {note.strip()}"
-                  )
-
-              # 파티 Embed
-              embeds.append({
-                  "title": embed_title,
-                  "description": "\n".join(lines),
-                  "color": party["color"],
-                  "footer": {
-                      "text": (
-                          "🕒 마지막 업데이트 · "
-                          f"{updated_at} (KST)"
-                      )
-                  }
-              })
-
-          # ==========================================
-          # 9. Discord 상단 제목
-          # ==========================================
-
-          if week_text:
-
-              discord_title = (
-                  f"📅 **레이드 일정 {week_text}**"
-              )
-
-          else:
-
-              discord_title = (
-                  "📅 **레이드 일정**"
-              )
-
-          # ==========================================
-          # 10. Discord 메시지 만들기
-          # ==========================================
-
-          payload = {
-              "content": (
-                  f"{discord_title}\n"
-                  "🔗 [일정 입력·수정하기]"
-                  "(https://wer2215-crypto.github.io/-/)"
-              ),
-              "embeds": embeds
-          }
-
-          with open(
-              "/tmp/discord_payload.json",
-              "w",
-              encoding="utf-8"
-          ) as f:
-
-              json.dump(
-                  payload,
-                  f,
-                  ensure_ascii=False
-              )
-
-          # 새로운 상태 해시 저장 준비
-          with open(
-              "/tmp/new_schedule_hash.txt",
-              "w",
-              encoding="utf-8"
-          ) as f:
-
-              f.write(
-                  digest + "\n"
-              )
-
-          # 다음 GitHub Actions 단계에 전달
-          with open(
-              os.environ["GITHUB_ENV"],
-              "a"
-          ) as f:
-
-              f.write(
-                  "SEND_DISCORD=true\n"
-              )
-
-          print("Discord payload created.")
-          print(
-              f"Last update: {updated_at} KST"
-          )
-
-          PY
-
-      # ==========================================
-      # 11. 기존 Discord 메시지 수정
-      # 새 메시지를 만들지 않고 PATCH
-      # ==========================================
-
-      - name: Update existing Discord message
-        if: env.SEND_DISCORD == 'true'
-
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: Sync existing message and party alerts independently
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           DISCORD_MESSAGE_ID: ${{ secrets.DISCORD_MESSAGE_ID }}
-
-        run: |
-
-          if [ -z "$DISCORD_WEBHOOK" ]; then
-            echo "DISCORD_WEBHOOK secret is missing."
-            exit 1
-          fi
-
-          if [ -z "$DISCORD_MESSAGE_ID" ]; then
-            echo "DISCORD_MESSAGE_ID secret is missing."
-            exit 1
-          fi
-
-          echo "Updating existing Discord message..."
-
-          HTTP_STATUS=$(curl \
-            --silent \
-            --show-error \
-            --output /tmp/discord_response.txt \
-            --write-out "%{http_code}" \
-            --request PATCH \
-            --header "Content-Type: application/json" \
-            --header "User-Agent: Mozilla/5.0" \
-            --data-binary "@/tmp/discord_payload.json" \
-            "${DISCORD_WEBHOOK}/messages/${DISCORD_MESSAGE_ID}")
-
-          echo "Discord HTTP status: $HTTP_STATUS"
-
-          if [ "$HTTP_STATUS" != "200" ]; then
-
-            echo "Discord rejected the message update."
-
-            cat /tmp/discord_response.txt
-
-            exit 1
-
-          fi
-
-          echo "Existing Discord message updated successfully."
-
-      # ==========================================
-      # 12. 변경된 파티만 새 Discord 알림 전송
-      # ==========================================
-
-      - name: Send changed party alert
-        if: env.SEND_PARTY_ALERT == 'true'
-        env:
           DISCORD_ALERT_WEBHOOK: ${{ secrets.DISCORD_ALERT_WEBHOOK }}
+          DISCORD_MEMBER_IDS: ${{ secrets.DISCORD_MEMBER_IDS }}
         run: |
-          if [ -z "$DISCORD_ALERT_WEBHOOK" ]; then
-            echo "DISCORD_ALERT_WEBHOOK secret is missing."
-            exit 1
-          fi
-
           python - <<'PY'
+          import hashlib
           import json
           import os
+          import re
+          import subprocess
           import urllib.request
           import urllib.error
-
-          webhook = os.environ["DISCORD_ALERT_WEBHOOK"]
-
-          with open("/tmp/party_alerts.json", "r", encoding="utf-8") as f:
-              alerts = json.load(f)
-
-          for alert in alerts:
-              body = json.dumps(
-                  {"content": alert["content"]},
-                  ensure_ascii=False
-              ).encode("utf-8")
-
-              request = urllib.request.Request(
-                  webhook,
-                  data=body,
-                  headers={
-                      "Content-Type": "application/json",
-                      "User-Agent": "Mozilla/5.0"
-                  },
-                  method="POST"
-              )
-
+          from datetime import date, datetime, timedelta, timezone
+          from pathlib import Path
+          
+          BASE = 'https://raid-c2ee1-default-rtdb.firebaseio.com'
+          SITE = 'https://wer2215-crypto.github.io/-/'
+          STATE = Path('.github/raid_v2_sync_state.json')
+          NAMES = ['뱁새', '담곰', '두지', '깜고', '이리', '시요', '도찌']
+          PARTIES = [
+              ('dujiParty', '두지팟', [2, 5, 0, 1, 4, 3], 0x14145A),
+              ('dozziParty', '도찌팟', [6, 0, 1, 4, 3], 0xE91E63),
+          ]
+          DAYS = ['목', '금', '토', '일', '월', '화', '수']
+          WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일']
+          LINE = '──────────────'
+          KST = timezone(timedelta(hours=9))
+          ZERO = '0' * 34
+          
+          
+          def obj(v):
+              return v if isinstance(v, dict) else {}
+          
+          
+          def valid_date(v):
+              if not isinstance(v, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', v):
+                  return None
               try:
-                  with urllib.request.urlopen(request, timeout=20) as response:
-                      status = response.status
-                  if status not in (200, 204):
-                      raise SystemExit(
-                          f"Discord alert failed: HTTP {status}"
-                      )
-                  print("Party alert sent:", alert["party_id"])
-              except urllib.error.HTTPError as error:
-                  print("Discord alert failed:", error.code)
-                  print(error.read().decode("utf-8", errors="replace"))
-                  raise
+                  return date.fromisoformat(v)
+              except ValueError:
+                  return None
+          
+          
+          def week_date(v):
+              d = valid_date(v)
+              return d if d and d.weekday() == 3 else None
+          
+          
+          def normalize_slots(v):
+              return [v[i] if isinstance(v, list) and i < len(v) and isinstance(v[i], str)
+                      and re.fullmatch(r'[01]{34}', v[i]) else ZERO for i in range(7)]
+          
+          
+          def member(w, m):
+              v = obj(obj(obj(w).get('members')).get('m' + str(m)))
+              return normalize_slots(v.get('available')) if v.get('submitted') is True else None
+          
+          
+          def party_start(w, pid):
+              p = obj(obj(obj(w).get('parties')).get(pid))
+              d, t, n = p.get('date'), p.get('time'), p.get('note')
+              if not valid_date(d) or not isinstance(t, str) or not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', t):
+                  return None
+              return {'date': d, 'time': t, 'note': n.strip()[:300] if isinstance(n, str) else ''}
+          
+          
+          def digest(v):
+              return hashlib.sha256(json.dumps(v, ensure_ascii=False, sort_keys=True,
+                                              separators=(',', ':')).encode()).hexdigest()
+          
+          
+          def md(d):
+              return f'{d.month}/{d.day}'
+          
+          
+          def date_label(d):
+              return f'{md(d)}({WEEKDAYS[d.weekday()]})'
+          
+          
+          def week_label(w):
+              d = date.fromisoformat(w)
+              return f'{d.year}년 {md(d)}–{md(d + timedelta(days=6))}'
+          
+          
+          def clock(i):
+              h, m = divmod(600 + 30 * i, 60)
+              # In Discord, label the next day once per range to avoid exceeding embed limits.
+              return f'{h % 24:02}:{m:02}'
+          
+          
+          def ranges(bits):
+              output, start = [], None
+              for i, value in enumerate(bits + '0'):
+                  if value == '1' and start is None:
+                      start = i
+                  if value == '0' and start is not None:
+                      a = ('익일 ' if start >= 28 else '') + clock(start)
+                      b = ('익일 ' if i >= 28 and start < 28 else '') + clock(i)
+                      output.append(f'{a}–{b}')
+                      start = None
+              return output
+          
+          
+          def clean_note(note):
+              # Disallow accidental mentions and Discord markdown injected by a note.
+              return re.sub(r'([\\`*_~|>])', r'\\\1', note).replace('@', '@\u200b')
+          
+          
+          def make_main(root, now):
+              linked = root['linkedWeek']
+              start = week_date(linked)
+              w = obj(obj(root.get('weeks')).get(linked))
+              records = [member(w, i) for i in range(7)]
+              embeds = []
+              for pid, name, indices, color in PARTIES:
+                  p = party_start(w, pid)
+                  ready = [records[i] for i in indices if records[i] is not None]
+                  n = len(ready)
+                  title = f'{name}　▸　{date_label(date.fromisoformat(p["date"]))} {p["time"]}' if p else f'{name}　▸　선택안됨'
+                  lines = [LINE]
+                  if n < len(indices):
+                      lines.append(f'입력 {n}/{len(indices)}명 · ' + ('임시 가능 시간' if n else '입력 대기'))
+                  for d, day in enumerate(DAYS):
+                      if not ready:
+                          value = '입력 대기'
+                      else:
+                          bits = ''.join('1' if all(x[d][i] == '1' for x in ready) else '0' for i in range(34))
+                          rr = ranges(bits)
+                          value = '**' + ' · '.join(rr) + '**' if rr else '-'
+                      lines.append(f'**{day}요일**　▸　{value}')
+                      if day == '일':
+                          lines.append('')
+                  if p and p['note']:
+                      lines.extend([LINE, '✔ ' + clean_note(p['note'])])
+                  embeds.append({'title': title, 'description': '\n'.join(lines), 'color': color})
+              content = f'**레이드 일정 [{md(start)}–{md(start + timedelta(days=6))}]**\n🔗 **[일정 입력·수정하기]({SITE})**'
+              # Include all linked-week schedules, even if an edit does not change the displayed common time.
+              signature = digest({'format': 2, 'week': linked, 'members': records, 'embeds': embeds, 'content': content})
+              footer = {'text': '🕒 마지막 업데이트 · ' + now.strftime('%Y.%m.%d %H:%M') + ' (KST)'}
+              for embed in embeds:
+                  embed['footer'] = footer
+              # Discord aggregate embed limit is 6,000 UTF-16 units. With 34 slots / day
+              # this normally fits; trim only excessively escaped notes, never availability.
+              def units(s):
+                  return len(s.encode('utf-16-le')) // 2
+              def total():
+                  return sum(units(e['title']) + units(e['description']) + units(e['footer']['text']) for e in embeds)
+              if total() > 6000 or any(units(e['description']) > 4096 for e in embeds):
+                  for e in embeds:
+                      if '\n✔ ' in e['description']:
+                          e['description'] = e['description'].split('\n✔ ', 1)[0] + '\n✔ 특이사항은 일정표에서 확인해주세요.'
+              if total() > 6000 or any(units(e['description']) > 4096 for e in embeds):
+                  raise ValueError('Discord embed exceeds allowed length')
+              return signature, {'content': content, 'embeds': embeds, 'allowed_mentions': {'parse': []}}
+          
+          
+          def party_state(root):
+              result = {}
+              for w, week in sorted(obj(root.get('weeks')).items()):
+                  if not week_date(w):
+                      continue
+                  for pid, _, _, _ in PARTIES:
+                      p = party_start(week, pid)
+                      if p:
+                          result[w + '/' + pid] = (digest(p), p)
+              return result
+          
+          
+          def migration_baseline(root):
+              mig = obj(root.get('migration'))
+              if not week_date(mig.get('week')):
+                  return {}
+              return {key: value[0] for key, value in party_state({'weeks': {mig['week']: {'parties': mig.get('parties')}}}).items()}
+          
+          
+          def alert_payload(w, pid, p):
+              name = next(name for i, name, _, _ in PARTIES if i == pid)
+              d = date.fromisoformat(p['date'])
+              lines = [f'📢 **{name} 일정이 변경되었습니다!**', f'📅 {date_label(d)} {p["time"]}']
+              if p['note']:
+                  lines.append('✔ 특이사항 : ' + clean_note(p['note']))
+              return {'content': '\n'.join(lines), 'allowed_mentions': {'parse': []}}
+          
+          
+          def reminder_target(root, now):
+              # Tuesday 08:00–23:59 KST, upcoming Thursday through Wednesday.
+              if now.weekday() != 1 or now.hour < 8:
+                  return None, []
+              target = now.date() + timedelta(days=2)
+              linked = week_date(root.get('linkedWeek'))
+              # Avoid tagging people for a week they cannot yet edit. Within the
+              # retained three weeks, a missing week record means nobody has submitted.
+              if linked is None or target not in {linked - timedelta(days=7), linked, linked + timedelta(days=7)}:
+                  print('Tuesday reminder skipped: upcoming week is outside the retained three weeks.')
+                  return None, []
+              w = target.isoformat()
+              week = obj(obj(root.get('weeks')).get(w))
+              missing = sorted({m for pid, _, indices, _ in PARTIES if not party_start(week, pid)
+                                for m in indices if member(week, m) is None})
+              return w, missing
+          
+          
+          def reminder_payload(w, missing, ids):
+              # A unique Discord USER ID per member avoids pinging shared roles.
+              user_map = {name: str(obj(ids).get(name, '')) for name in NAMES}
+              if any(not re.fullmatch(r'[0-9]{17,20}', user) for user in user_map.values()):
+                  raise ValueError('Discord user ID is missing or invalid')
+              if len(set(user_map.values())) != len(NAMES):
+                  raise ValueError('Discord user IDs must be distinct for every member')
+              users = [user_map[NAMES[m]] for m in missing]
+              return {'content': f'📋 **{week_label(w)} 일정 입력 부탁드립니다.**\n' + ' '.join(f'<@{u}>' for u in users) + f'\n🔗 [일정 입력·수정하기]({SITE})',
+                      'allowed_mentions': {'parse': [], 'users': users}}
+          
+          
+          def request_json(url, method='GET', payload=None):
+              raw = json.dumps(payload, ensure_ascii=False).encode() if payload is not None else None
+              req = urllib.request.Request(url, data=raw, method=method,
+                                           headers={'Content-Type': 'application/json', 'User-Agent': 'RaidScheduleSync/2.0'})
+              try:
+                  with urllib.request.urlopen(req, timeout=25) as response:
+                      body = response.read()
+                      return json.loads(body) if body else None
+              except urllib.error.HTTPError as exc:
+                  # Do not print the webhook URL or response contents (may contain sensitive data).
+                  raise RuntimeError(f'{method} failed: HTTP {exc.code}') from None
+              except (urllib.error.URLError, TimeoutError):
+                  raise RuntimeError(f'{method} request failed or timed out') from None
+          
+          
+          def save_state(state):
+              STATE.parent.mkdir(parents=True, exist_ok=True)
+              old = STATE.read_text(encoding='utf-8') if STATE.exists() else ''
+              new = json.dumps(state, ensure_ascii=False, sort_keys=True, indent=2) + '\n'
+              if old == new:
+                  return
+              STATE.write_text(new, encoding='utf-8')
+              subprocess.run(['git', 'add', str(STATE)], check=True)
+              subprocess.run(['git', 'commit', '-m', 'Update raid v2 sync state'], check=True)
+              # A maintainer may commit an HTML update while the workflow is running.
+              result = subprocess.run(['git', 'push'])
+              if result.returncode:
+                  subprocess.run(['git', 'pull', '--rebase'], check=True)
+                  subprocess.run(['git', 'push'], check=True)
+          
+          
+          def run():
+              now = datetime.now(KST)
+              root = request_json(BASE + '/raid_v2.json')
+              if root is None:
+                  print('New HTML migration has not been completed. Existing Discord message left untouched.')
+                  return
+              if not isinstance(root, dict) or root.get('version') != 2 or not week_date(root.get('linkedWeek')):
+                  raise RuntimeError('Invalid raid_v2 structure or linked week; no Discord changes made')
+              if STATE.exists():
+                  state = json.loads(STATE.read_text(encoding='utf-8'))
+                  if not isinstance(state, dict) or not isinstance(state.get('alerts'), dict):
+                      raise RuntimeError('Invalid saved sync state; refusing to send duplicate alerts')
+              else:
+                  # Imported confirmations are already known to the old bot. New or edited
+                  # confirmations are not suppressed if saved before the first v2 workflow run.
+                  state = {'main': '', 'alerts': migration_baseline(root), 'reminders': []}
+              failed = False
+              signature, payload = make_main(root, now)
+              if signature != state.get('main'):
+                  try:
+                      webhook = os.environ.get('DISCORD_WEBHOOK', '').rstrip('/')
+                      mid = os.environ.get('DISCORD_MESSAGE_ID', '')
+                      if not webhook or not re.fullmatch(r'\d{17,20}', mid):
+                          raise RuntimeError('Missing schedule webhook or message ID')
+                      request_json(f'{webhook}/messages/{mid}', 'PATCH', payload)
+                      state['main'] = signature
+                      print('Existing linked-week message updated.')
+                  except RuntimeError as exc:
+                      print('Schedule update failed:', exc)
+                      failed = True
+              else:
+                  print('Linked-week schedule unchanged.')
+              # Alerts have independent state. A change in a non-linked week only sends the
+              # party alert, without touching the existing linked-week Discord message.
+              current = party_state(root)
+              for key in list(state['alerts']):
+                  if key not in current:
+                      del state['alerts'][key]  # Cancellation/expiry: no new Discord message.
+              alert_webhook = os.environ.get('DISCORD_ALERT_WEBHOOK', '').rstrip('/')
+              for key, (hash_value, p) in current.items():
+                  if state['alerts'].get(key) == hash_value:
+                      continue
+                  w, pid = key.split('/')
+                  try:
+                      if not alert_webhook:
+                          raise RuntimeError('Missing alert webhook')
+                      request_json(alert_webhook + '?wait=true', 'POST', alert_payload(w, pid, p))
+                      state['alerts'][key] = hash_value
+                      print('Party alert sent:', w, pid)
+                  except RuntimeError as exc:
+                      print('Party alert failed:', w, pid, exc)
+                      failed = True
+              # Optional reminders: user IDs remain a GitHub Secret, never in the HTML or RTDB.
+              w, missing = reminder_target(root, now)
+              reminders = state.get('reminders', [])
+              reminders = [x for x in reminders if week_date(x) and week_date(x) >= now.date() - timedelta(days=28)]
+              state['reminders'] = reminders
+              if w and w not in reminders and missing:
+                  try:
+                      config = os.environ.get('DISCORD_MEMBER_IDS', '').strip()
+                      if not config:
+                          print('Tuesday reminder skipped: optional DISCORD_MEMBER_IDS secret not configured.')
+                      else:
+                          ids = json.loads(config)
+                          if not alert_webhook:
+                              raise RuntimeError('Missing alert webhook')
+                          request_json(alert_webhook + '?wait=true', 'POST', reminder_payload(w, missing, ids))
+                          reminders.append(w)
+                          print('Tuesday reminder sent.')
+                  except (RuntimeError, ValueError) as exc:
+                      print('Tuesday reminder failed: ID configuration or webhook error.')
+                      failed = True
+              # Persist successful actions even if the other webhook failed, so a retry
+              # doesn't re-post every successful alert. A crash or push failure before the
+              # checkpoint can still duplicate a POST; Discord webhooks do not offer idempotency.
+              save_state(state)
+              if failed:
+                  raise SystemExit(1)
+          
+          
+          if __name__ == '__main__':
+              run()
           PY
-
-      # ==========================================
-      # 13. 현재 상태 저장
-      # ==========================================
-
-      - name: Save schedule state
-        if: env.SEND_DISCORD == 'true'
-
-        run: |
-
-          mkdir -p .github
-
-          cp \
-            /tmp/new_schedule_hash.txt \
-            .github/last_schedule_hash.txt
-
-          cp \
-            /tmp/new_party_alert_state.json \
-            .github/last_party_alert_state.json
-
-          git config \
-            user.name \
-            "github-actions[bot]"
-
-          git config \
-            user.email \
-            "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add \
-            .github/last_schedule_hash.txt \
-            .github/last_party_alert_state.json
-
-          if git diff --cached --quiet; then
-
-            echo "No state change to commit."
-
-            exit 0
-
-          fi
-
-          git commit \
-            -m "Update raid schedule sync state"
-
-          git push
