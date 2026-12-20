@@ -1,5 +1,8 @@
 {
-  "alerts": {},
-  "main": "6289ba8f7fe1b45a565a15aff8c2776f2ed1f6bcb54218f203426fab35ca6cea",
+  "alerts": {
+    "2026-12-24/dozziParty": "f47312b5757e7a51e6da46cfaa4f94fca4a899f34e78217fb0d670acf1fea505",
+    "2026-12-24/dujiParty": "99c78e1fc854d577de19b40c1e626409137ec11a2bc682a39e4e8d4bdaf43337"
+  },
+  "main": "d818f032dca723ab3f4faf40b9437331829abaf0de2aeac1a68104bfed086e5e",
   "reminders": []
 }
