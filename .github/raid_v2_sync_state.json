@@ -1,10 +1,8 @@
 {
   "alerts": {
-    "2026-12-24/dozziParty": "f47312b5757e7a51e6da46cfaa4f94fca4a899f34e78217fb0d670acf1fea505",
-    "2026-12-24/dujiParty": "99c78e1fc854d577de19b40c1e626409137ec11a2bc682a39e4e8d4bdaf43337",
     "2026-12-31/dozziParty": "23768a0739abc472f8ac5fb83a00f87ea3b8b0cf9890a35daaf449cb1a14afe2",
     "2026-12-31/dujiParty": "3d0473a09bbb6270ce3d621f712a0973f5d1c668163e943cb7cb4159d6531189"
   },
-  "main": "b1f3c0b27af5d3acdad42a891d3cdf34ffd817125f8f5a364cad2253a678bc12",
+  "main": "1c6338248bce137662d2030e6c4ff65f2c8e96b5536fe78ef27fdf8361e56942",
   "reminders": []
 }
